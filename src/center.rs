@@ -1,7 +1,24 @@
 use crate::board::Board;
-use chess::{Color, Piece, Square};
 
-const CENTER: [Square; 4] = [Square::D4, Square::E4, Square::D5, Square::E5];
+use chess::{
+    get_bishop_moves,
+    get_rook_moves,
+    get_knight_moves,
+    get_king_moves,
+    get_pawn_attacks,
+    BitBoard,
+    Color,
+    Piece,
+    Square,
+    EMPTY,
+};
+
+const CENTER: [Square; 4] = [
+    Square::D4,
+    Square::E4,
+    Square::D5,
+    Square::E5,
+];
 
 #[inline]
 fn color_index(color: Color) -> usize {
@@ -12,36 +29,83 @@ fn color_index(color: Color) -> usize {
 }
 
 pub fn center_control_score(board: &Board) -> i32 {
-    let mut attacks = [[0i32; 64]; 2];
+    let mut scores = [0i32; 2];
 
-    // Compte les coups légaux vers chaque case.
-    for mv in board.legal_moves() {
-        let Some(color) = board.color_on(mv.get_source()) else {
-            continue;
-        };
+    let inner = board.inner();
+    let occupied = *inner.combined();
 
-        attacks[color_index(color)][mv.get_dest().to_index()] += 1;
-    }
-
-    let mut score = 0;
+    let mut center = EMPTY;
 
     for square in CENTER {
-        let index = square.to_index();
+        center |= BitBoard::from_square(square);
+    }
 
-        score += (attacks[0][index] - attacks[1][index]) * 4;
+    for color in [Color::White, Color::Black] {
+        let ci = color_index(color);
+        let own = *inner.color_combined(color);
 
-        match board.piece_at(square) {
-            Some((Color::White, Piece::Pawn)) => score += 16,
-            Some((Color::Black, Piece::Pawn)) => score -= 16,
-            Some((Color::White, Piece::Knight)) => score += 9,
-            Some((Color::Black, Piece::Knight)) => score -= 9,
-            Some((Color::White, Piece::Bishop)) => score += 5,
-            Some((Color::Black, Piece::Bishop)) => score -= 5,
-            Some((Color::White, Piece::Queen)) => score += 2,
-            Some((Color::Black, Piece::Queen)) => score -= 2,
-            _ => {}
+        for piece in [
+            Piece::Pawn,
+            Piece::Knight,
+            Piece::Bishop,
+            Piece::Rook,
+            Piece::Queen,
+            Piece::King,
+        ] {
+            let pieces = *inner.pieces(piece) & own;
+
+            for square in pieces {
+                let attacks = match piece {
+                    Piece::Pawn => {
+                        get_pawn_attacks(
+                            square,
+                            color,
+                            occupied,
+                        )
+                    }
+
+                    Piece::Knight => {
+                        get_knight_moves(square)
+                    }
+
+                    Piece::Bishop => {
+                        get_bishop_moves(square, occupied)
+                    }
+
+                    Piece::Rook => {
+                        get_rook_moves(square, occupied)
+                    }
+
+                    Piece::Queen => {
+                        get_bishop_moves(square, occupied)
+                            | get_rook_moves(square, occupied)
+                    }
+
+                    Piece::King => {
+                        get_king_moves(square)
+                    }
+                };
+
+                // Controle des cases centrales.
+                let controlled = attacks & center;
+
+                scores[ci] += controlled.popcnt() as i32 * 4;
+
+                // Bonus d'occupation du centre.
+                if BitBoard::from_square(square) & center
+                    != EMPTY
+                {
+                    scores[ci] += match piece {
+                        Piece::Pawn => 16,
+                        Piece::Knight => 9,
+                        Piece::Bishop => 5,
+                        Piece::Queen => 2,
+                        _ => 0,
+                    };
+                }
+            }
         }
     }
 
-    score.clamp(-100, 100)
+    (scores[0] - scores[1]).clamp(-100, 100)
 }
